@@ -1,19 +1,41 @@
 """HTTP interface for deterministic protocol validation."""
 
-from fastapi import FastAPI
-from fastapi.responses import JSONResponse
+from typing import Any, Literal
+
+from fastapi import FastAPI, Response
+from pydantic import BaseModel, RootModel
 
 from assay_protocol_validator.validator import validate_protocol_data
 
 app = FastAPI(title="Assay Protocol Validator")
 
 
-@app.post("/validate")
-def validate_protocol(protocol: dict) -> JSONResponse:
-    report = validate_protocol_data(protocol)
-    if report.is_valid:
-        status_code = 200
-    else:
-        status_code = 422
+class ProtocolRequest(RootModel[dict[str, Any]]):
+    """Accept a JSON object for the protocol validator to inspect."""
 
-    return JSONResponse(content=report.to_dict(), status_code=status_code)
+
+class ValidationIssueResponse(BaseModel):
+    code: str
+    message: str
+
+
+class ValidationReportResponse(BaseModel):
+    # Invalid reports can echo a submitted assay_name of any JSON type.
+    protocol_name: Any
+    status: Literal["valid", "invalid"]
+    errors: list[ValidationIssueResponse]
+    warnings: list[ValidationIssueResponse]
+
+
+@app.get("/health")
+def health() -> dict[str, str]:
+    return {"status": "ok"}
+
+
+@app.post("/validate", response_model=ValidationReportResponse)
+def validate_protocol(protocol: ProtocolRequest, response: Response) -> dict[str, object]:
+    report = validate_protocol_data(protocol.root)
+    if not report.is_valid:
+        response.status_code = 422
+
+    return report.to_dict()
