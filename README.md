@@ -371,7 +371,7 @@ to `unknown_mix` returns an `UNKNOWN_REAGENT` error. Malformed JSON and request
 bodies that are not JSON objects receive FastAPI's HTTP 422 `detail` response.
 The endpoint runs `validate_protocol_data()` locally and requires no API key.
 
-Run the four HTTP interface tests with:
+Run the HTTP interface tests with:
 
 ```bash
 python3 -m pytest tests/test_api.py -v
@@ -397,3 +397,5 @@ source, then installs the package with its API dependencies. The server runs as
 user 10001. `EXPOSE 8000` documents the container port, while `-p` maps it to the
 host. Uvicorn listens on `0.0.0.0` inside the container so that mapping can reach
 it. The example binds the host port to `127.0.0.1` for local development.
+Docker checks `GET /health`, which returns `{"status":"ok"}` when the API is
+serving requests.
