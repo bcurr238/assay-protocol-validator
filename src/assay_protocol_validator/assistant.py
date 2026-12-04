@@ -74,9 +74,14 @@ class FakeModel:
         return {"outcome": "request_human_input", "reason": reason}
 
 
+FixOutcome = Literal[
+    "leave_unchanged", "request_human_input", "rejected", "model_error", "accepted", "failed"
+]
+
+
 @dataclass
 class FixResult:
-    outcome: str
+    outcome: FixOutcome
     reason: str
     original_report: ValidationReport
     edit: ReagentEdit | None = None

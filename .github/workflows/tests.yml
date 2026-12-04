@@ -49,3 +49,22 @@ jobs:
 
       - name: Build image
         run: docker build --tag assay-protocol-validator:ci .
+
+      - name: Smoke test the container's health endpoint
+        run: |
+          container_id=$(docker run --detach --publish 127.0.0.1:8000:8000 assay-protocol-validator:ci)
+          trap 'docker rm --force "$container_id" >/dev/null' EXIT
+
+          for _ in {1..20}; do
+            status=$(curl --silent --output /dev/null --write-out '%{http_code}' \
+              --max-time 2 http://127.0.0.1:8000/health) || true
+            if [ "$status" = 200 ]; then
+              echo "GET /health returned HTTP $status"
+              exit 0
+            fi
+            sleep 1
+          done
+
+          echo "Expected GET /health to return HTTP 200 (last status: $status)"
+          docker logs "$container_id"
+          exit 1
