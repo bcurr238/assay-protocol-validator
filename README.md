@@ -371,6 +371,20 @@ to `unknown_mix` returns an `UNKNOWN_REAGENT` error. Malformed JSON and request
 bodies that are not JSON objects receive FastAPI's HTTP 422 `detail` response.
 The endpoint runs `validate_protocol_data()` locally and requires no API key.
 
+### AI-assisted suggestions
+
+Send the same JSON protocol object to `POST /suggest` to request at most one
+reagent-reference correction. For local use with OpenAI, install the adapter
+with `python3 -m pip install -e ".[api,openai]"` and set `OPENAI_API_KEY`
+before starting Uvicorn. A valid protocol skips the model call.
+
+HTTP 200 returns an `outcome`, a `reason`, the `original_report`, and nullable
+`edit`, `candidate_report`, and `revalidation` fields. A candidate gets
+`revalidation: "pass"` when the deterministic validator accepts it and
+`revalidation: "fail"` when the candidate still has validation errors.
+`revalidation` is `null` when there was no candidate to check. Review the
+proposal and report before changing the source protocol.
+
 Run the HTTP interface tests with:
 
 ```bash
@@ -393,9 +407,12 @@ Ctrl+C to stop the container; `--rm` removes the stopped container.
 
 The Dockerfile starts from Python 3.13 slim, sets `/app` as its working directory,
 and enables immediate Python log output. It copies the package metadata and
-source, then installs the package with its API dependencies. The server runs as
-user 10001. `EXPOSE 8000` documents the container port, while `-p` maps it to the
+source, then installs the package with its API and OpenAI dependencies. The
+server runs as user 10001. `EXPOSE 8000` documents the container port, while `-p` maps it to the
 host. Uvicorn listens on `0.0.0.0` inside the container so that mapping can reach
 it. The example binds the host port to `127.0.0.1` for local development.
 Docker checks `GET /health`, which returns `{"status":"ok"}` when the API is
 serving requests.
+
+To try `/suggest` in the container, add `-e OPENAI_API_KEY` to `docker run`
+after exporting the key in your shell.
