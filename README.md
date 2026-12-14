@@ -416,3 +416,146 @@ serving requests.
 
 To try `/suggest` in the container, add `-e OPENAI_API_KEY` to `docker run`
 after exporting the key in your shell.
+
+## Deploy to Amazon ECR
+
+Use AWS CLI v2 and Docker. Confirm the AWS account and its permitted ECR region
+first. This exercise used US East (Ohio), `us-east-2`, the region assigned to the
+AWS project. An organization-level region restriction can override the IAM
+user's policy. [AWS project regions](https://docs.aws.amazon.com/accounts/latest/reference/project-regions.html)
+
+### Set up the lab identity and start an MFA session
+
+Create the `assay-ecr-lab` IAM user for programmatic access. In AWS CloudShell,
+run `aws sts get-caller-identity` to verify you're in the lab account with an
+identity that can manage its IAM users. Generate the authenticator enrollment
+QR code and save the device ARN the command prints.
+
+```bash
+(
+  umask 077
+  aws iam create-virtual-mfa-device \
+    --virtual-mfa-device-name assay-ecr-lab-mfa \
+    --bootstrap-method QRCodePNG \
+    --outfile assay-ecr-lab-mfa.png \
+    --query 'VirtualMFADevice.SerialNumber' \
+    --output text
+)
+```
+
+Use **CloudShell → Actions → Download file** to download the PNG and scan it
+privately. Run the following block in CloudShell. Paste the full device ARN,
+then enter two consecutive six-digit codes as the authenticator rotates.
+[AWS CLI MFA enrollment](https://docs.aws.amazon.com/IAM/latest/UserGuide/id_credentials_mfa_enable_cliapi.html)
+
+```bash
+(
+  read -r -p 'MFA device ARN: ' mfa_arn || exit 1
+  read -r -s -p 'Current six-digit code: ' code1 || exit 1
+  printf '\n'
+  read -r -s -p 'Next six-digit code: ' code2 || exit 1
+  printf '\n'
+  aws iam enable-mfa-device \
+    --user-name assay-ecr-lab \
+    --serial-number "$mfa_arn" \
+    --authentication-code1 "$code1" \
+    --authentication-code2 "$code2"
+)
+
+aws iam list-mfa-devices --user-name assay-ecr-lab \
+  --query 'MFADevices[].SerialNumber' --output text
+```
+
+Confirm the device ARN appears in the list, then remove the enrollment PNG
+from CloudShell and your local downloads.
+
+An IAM administrator attaches the `AssayEcrLab` inline policy to the lab user.
+Scope the push permissions plus `ecr:CreateRepository`,
+`ecr:DescribeRepositories`, and `ecr:DescribeImages` to
+`arn:aws:ecr:us-east-2:YOUR_ACCOUNT_ID:repository/assay-protocol-validator`.
+Grant `ecr:GetAuthorizationToken` separately with `Resource` set to `*` and a
+`StringEquals` condition on `aws:RequestedRegion` for `us-east-2`. In both
+statements require MFA with
+`"Bool": {"aws:MultiFactorAuthPresent": "true"}` in `Condition`.
+[ECR push permissions](https://docs.aws.amazon.com/AmazonECR/latest/userguide/image-push-iam.html)
+
+Create an access key for the lab user and enter it locally with `aws configure`.
+Use the full MFA device ARN ending in `:mfa/assay-ecr-lab-mfa` and enter one fresh
+authenticator code when prompted. Re-run `mfa-login` when the session expires.
+
+```bash
+aws configure --profile assay-iam
+aws configure mfa-login \
+  --profile assay-iam \
+  --serial-number 'YOUR_MFA_DEVICE_ARN' \
+  --update-profile assay-ecr
+
+region=us-east-2
+repository=assay-protocol-validator
+aws sts get-caller-identity --profile assay-ecr --region "$region"
+```
+
+Check that `Account` matches your lab account and `Arn` ends in
+`:user/assay-ecr-lab`. [AWS CLI MFA login](https://docs.aws.amazon.com/cli/latest/reference/configure/mfa-login.html)
+
+### Create the private repository
+
+Run this once with the temporary `assay-ecr` profile. Copy the repository URI
+it prints. If the repository already exists, retrieve the URI with
+`aws ecr describe-repositories --profile assay-ecr --region "$region" --repository-names "$repository" --query 'repositories[0].repositoryUri' --output text`.
+
+```bash
+aws ecr create-repository \
+  --profile assay-ecr \
+  --region "$region" \
+  --repository-name "$repository" \
+  --query 'repository.repositoryUri' \
+  --output text
+```
+
+### Build, log in, and push
+
+From the repo root in the same terminal, paste the repository URI and choose the
+commit to publish. The lab used `6773035`, the tested head of PR #7. `git archive`
+sends the committed files to Docker, so local edits stay out of the build.
+
+```bash
+repository_uri='PASTE_REPOSITORY_URI_HERE'
+commit=6773035
+tag=$(git rev-parse --short "$commit")
+image="$repository_uri:$tag"
+
+git archive "$commit" | docker build --tag "$image" -
+```
+
+The AWS CLI uses the MFA session to request an ECR token. Pass it directly to
+Docker and confirm `Login Succeeded` before pushing the image.
+
+```bash
+registry=${repository_uri%%/*}
+aws ecr get-login-password --profile assay-ecr --region "$region" \
+  | docker login --username AWS --password-stdin "$registry"
+```
+
+```bash
+docker push "$image"
+```
+
+### Verify the published digest
+
+Query ECR for the commit tag and compare the returned `sha256:` digest with the
+digest from `docker push`.
+
+```bash
+aws ecr describe-images \
+  --profile assay-ecr \
+  --region "$region" \
+  --repository-name "$repository" \
+  --image-ids "imageTag=$tag" \
+  --query 'imageDetails[0].imageDigest' \
+  --output text
+```
+
+For tag `6773035`, both commands reported
+`sha256:c84b1c2753138a68195ffde4007aef6a40eb65e606d4d2dc7a5583aa126708a7`.
+For a later build, compare the digests from that push and its ECR lookup.
